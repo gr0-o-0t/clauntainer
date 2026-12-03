@@ -47,6 +47,10 @@ campaigns and triages crashes deterministically.
    then a whole-input repro through the entry), novelty check (`/audit` skill `novelty.sh` — check oss-fuzz issues
    first), then PoC → `/verify` → `FINDINGS.md`. Report anatomy + severity
    priors: `references/asan.md`.
+6. **Experimental — only if the `ephyra` skill is listed** (`EXPERIMENTAL=1`):
+   for Rust targets, or any surface whose bugs are wrong answers rather than
+   crashes (round trip, differential, invariants), run the ephyra skill on the
+   same surface next to the campaign, and when a campaign plateaus with no crashes.
 
 ## Rules
 

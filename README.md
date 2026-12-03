@@ -59,6 +59,7 @@ every result is written there. Your home directory and `/` are refused.
 | run a scan unattended | `clauntainer -p "<task>"` (see [Scan a repo](#scan-a-repo)) |
 | debug the environment: tools, files, network | `clauntainer --shell` |
 | keep the agent off the open internet | `CLAUNTAINER_FIREWALL=1 clauntainer …` |
+| add experimental skills (ephyra property-based testing next to fuzzing) | `EXPERIMENTAL=1 clauntainer …` |
 | pick up Dockerfile / bin/ changes | `clauntainer --rebuild` |
 
 Anything after the flags goes to the harness: Claude Code (`--model`,
@@ -182,6 +183,7 @@ CTF: `clauntainer` then `> solve the challenge in ./chall`. State goes in `chall
 | `CLAUNTAINER_ALLOW_GITHUB` | 1 | 0 = also block GitHub with the firewall on |
 | `CLAUNTAINER_CONFIG` | `~/.clauntainer` | Claude config dir on the host |
 | `CLAUNTAINER_HARNESS` | claude | `claude` or `opencode`; `--claude` / `--opencode` override it |
+| `EXPERIMENTAL` | 0 | 1 = expose experimental skills: `ephyra` ([property-based testing](https://github.com/datadog-labs/ephyra) for logic bugs, used by the fuzz skill). Otherwise their folders are hidden under an empty mount. |
 
 ## How it works
 

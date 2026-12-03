@@ -71,6 +71,7 @@ Rules here are enforcement-grade: when a rule and a convenience conflict, the ru
   (`STATE.md`, `REPO.md`, `ROLES.md`, `CANDIDATES.md` ledger, `FINDINGS.md`,
   `verify/verdicts.md`, `lanes/`, `poc/`, `raw/`, `fuzz/`; deliverable `findings/`).
   Rank targets from the graph (`fuzz/scripts/targets.py`) and harness the deep
-  functions directly, not only the public entry. Novelty check before calling
+  functions directly, not only the public entry. With `EXPERIMENTAL=1` the ephyra
+  skill (property-based testing) runs next to fuzz for logic bugs. Novelty check before calling
   anything NEW; calibrate on 2–3 known CVEs before trusting a clean result.
 - CTF: ctf skill, state in `challs/<name>/`.

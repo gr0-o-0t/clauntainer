@@ -15,6 +15,7 @@
 #   CLAUNTAINER_EFFORT, CLAUNTAINER_CONTEXT_TOKENS, CLAUNTAINER_CONFIG
 set -euo pipefail
 
+#   EXPERIMENTAL=1                   expose experimental skills (ephyra)
 SELF_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 IMAGE=clauntainer:latest
 CONFIG_DIR="${CLAUNTAINER_CONFIG:-$HOME/.clauntainer}"
@@ -110,6 +111,15 @@ exec docker run --rm -i "${tty[@]}" --init \
   -v "$CONFIG_DIR:/home/claude/.claude" \
   -v "$SELF_DIR/skills:/home/claude/.claude/skills" \
   -e CLAUNTAINER_SKILLS=/home/claude/.claude/skills \
+# Experimental skills stay in skills/ but are hidden under an empty mount unless EXPERIMENTAL=1.
+export EXPERIMENTAL="${EXPERIMENTAL:-0}"
+experimental=()
+if [[ "$EXPERIMENTAL" != 1 ]]; then
+  for s in ephyra; do
+    experimental+=(--mount "type=tmpfs,destination=/home/claude/.claude/skills/$s,readonly")
+  done
+fi
+
   -v "$SELF_DIR/config/CLAUDE.md:/home/claude/.claude/CLAUDE.md:ro" \
   -v "$PWD:$PWD" -w "$PWD" \
   -e TERM -e COLORTERM \
@@ -120,3 +130,5 @@ exec docker run --rm -i "${tty[@]}" --init \
   -e CLAUDE_CODE_EFFORT_LEVEL -e GH_TOKEN \
   -e CLAUNTAINER_HARNESS -e CLAUNTAINER_FIREWALL -e CLAUNTAINER_ALLOW_DOMAINS -e CLAUNTAINER_ALLOW_GITHUB \
   "$IMAGE" "$@"
+  "${experimental[@]}" \
+  -e EXPERIMENTAL \
