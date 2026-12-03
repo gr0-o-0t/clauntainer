@@ -182,8 +182,24 @@ CTF: `clauntainer` then `> solve the challenge in ./chall`. State goes in `chall
 | `CLAUNTAINER_ALLOW_DOMAINS` | — | extra allowed hosts with the firewall on |
 | `CLAUNTAINER_ALLOW_GITHUB` | 1 | 0 = also block GitHub with the firewall on |
 | `CLAUNTAINER_CONFIG` | `~/.clauntainer` | Claude config dir on the host |
+| `CLAUNTAINER_HOST_AUTH` | 0 | 1 = Claude Code on your host's Claude login instead of the endpoint (same as `--host-auth`; see below) |
 | `CLAUNTAINER_HARNESS` | claude | `claude` or `opencode`; `--claude` / `--opencode` override it |
 | `EXPERIMENTAL` | 0 | 1 = expose experimental skills: `ephyra` ([property-based testing](https://github.com/datadog-labs/ephyra) for logic bugs, used by the fuzz skill). Otherwise their folders are hidden under an empty mount. |
+
+### Using your Claude subscription (`--host-auth`)
+
+`clauntainer --host-auth` runs Claude Code on the login of the `claude` on your
+host instead of the endpoint in `.env` (which then isn't needed). It mounts
+your `~/.claude/.credentials.json` into the container and sets none of the
+endpoint, model, effort or context variables (nor the image's
+`CLAUDE_CODE_DISABLE_*` tweaks), so Claude Code runs with its own defaults
+(pick a model with `--model` or `/model`). The file is shared, not copied: if
+the container refreshes the token, the host sees the new one. The reverse
+doesn't hold: if the host refreshes during a long run, the container keeps the
+old file until you restart it. The firewall allows
+`api.anthropic.com`, and claude-mem records with Claude Haiku. Claude Code
+only (not `--opencode`), and the login must be in that file (not the macOS
+keychain).
 
 ## How it works
 

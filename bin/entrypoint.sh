@@ -44,7 +44,8 @@ firewall() {
 
 if [[ $(id -u) == 0 ]]; then
   if [[ "${CLAUNTAINER_FIREWALL:-0}" == 1 ]]; then
-    api_host=$(sed -E 's#^[a-zA-Z]+://([^/:]+).*#\1#' <<<"${ANTHROPIC_BASE_URL:-}")
+    # Host auth (--host-auth) has no endpoint: Anthropic's API.
+    api_host=$(sed -E 's#^[a-zA-Z]+://([^/:]+).*#\1#' <<<"${ANTHROPIC_BASE_URL:-https://api.anthropic.com}")
     # The model endpoint, package sources the agent installs tools from, and the
     # audit/fuzz data sources. Add targets with CLAUNTAINER_ALLOW_DOMAINS.
     # shellcheck disable=SC2086
@@ -62,6 +63,11 @@ if [[ $(id -u) == 0 ]]; then
   exec setpriv --reuid=claude --regid=claude --init-groups \
     --inh-caps=-all --bounding-set=-all \
     env HOME=/home/claude USER=claude LOGNAME=claude "$0" "$@"
+fi
+
+# Host auth: Claude Code as it runs on the host, without the image's endpoint tweaks.
+if [[ "${CLAUNTAINER_HOST_AUTH:-0}" == 1 ]]; then
+  unset CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS
 fi
 
 # git over https authenticates with the same token as `gh` (higher limits, private repos)

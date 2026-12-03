@@ -4,6 +4,7 @@
 #   clauntainer --opencode [args...] opencode instead of Claude Code (= --harness opencode)
 #   clauntainer --rebuild [args...]  rebuild the image first
 #   clauntainer --shell              bash inside the sandbox instead of the agent
+#   clauntainer --host-auth [args...] Claude Code on your host's Claude login, not the endpoint
 #
 # Env (or .env next to this script):
 #   ANTHROPIC_BASE_URL, RUNPOD_API_KEY, CLAUDE_MODEL   model endpoint
@@ -12,10 +13,11 @@
 #   CLAUNTAINER_ALLOW_GITHUB=0       firewall on: also block GitHub (default: allowed)
 #   CLAUNTAINER_GH_TOKEN             GitHub token for `gh` (default: host `gh auth token`)
 #   CLAUNTAINER_HARNESS=claude|opencode  default harness (default: claude)
+#   CLAUNTAINER_HOST_AUTH=1          always use the host's Claude login (= --host-auth)
 #   CLAUNTAINER_EFFORT, CLAUNTAINER_CONTEXT_TOKENS, CLAUNTAINER_CONFIG
+#   EXPERIMENTAL=1                   expose experimental skills (ephyra)
 set -euo pipefail
 
-#   EXPERIMENTAL=1                   expose experimental skills (ephyra)
 SELF_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 IMAGE=clauntainer:latest
 CONFIG_DIR="${CLAUNTAINER_CONFIG:-$HOME/.clauntainer}"
@@ -31,12 +33,13 @@ if [[ -f "$SELF_DIR/.env" ]]; then
   set +a
 fi
 
-rebuild=0 shell=0
+rebuild=0 shell=0 host_auth="${CLAUNTAINER_HOST_AUTH:-0}"
 harness="${CLAUNTAINER_HARNESS:-claude}"
 while :; do
   case "${1:-}" in
     --rebuild) rebuild=1 ;;
     --shell) shell=1 ;;
+    --host-auth) host_auth=1 ;;
     --claude | --opencode) harness="${1#--}" ;;
     --harness) harness="${2:-}"; shift ;;
     --harness=*) harness="${1#*=}" ;;
@@ -54,25 +57,42 @@ fi
 
 mkdir -p "$CONFIG_DIR"
 
-for v in ANTHROPIC_BASE_URL RUNPOD_API_KEY CLAUDE_MODEL; do
-  [[ -n "${!v:-}" ]] || { echo "clauntainer: $v is not set — copy .env.example to $SELF_DIR/.env" >&2; exit 1; }
-done
+if [[ "$host_auth" == 1 ]]; then
+  # Claude Code on the host's own login, with none of the endpoint/model env below.
+  # The credentials file is shared, not copied: a token refresh in the container is
+  # written back in place (Claude Code falls back to that when the rename onto the
+  # mount fails), so host and container never hold diverging refresh tokens.
+  [[ "$harness" == claude ]] || { echo "clauntainer: --host-auth works with the claude harness only" >&2; exit 1; }
+  creds="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"
+  [[ -s "$creds" ]] || { echo "clauntainer: no Claude login at $creds — run \`claude\` on the host and /login" >&2; exit 1; }
+  : >> "$CONFIG_DIR/.credentials.json"   # the mount point; else docker creates it as root
+  claude_env=(-v "$creds:/home/claude/.claude/.credentials.json" -e CLAUNTAINER_HOST_AUTH=1)
+else
+  for v in ANTHROPIC_BASE_URL RUNPOD_API_KEY CLAUDE_MODEL; do
+    [[ -n "${!v:-}" ]] || { echo "clauntainer: $v is not set — copy .env.example to $SELF_DIR/.env" >&2; exit 1; }
+  done
 
-# Claude Code appends /v1/messages itself, so drop a trailing /v1 from the base URL.
-ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL%/}"
-export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL%/v1}"
+  # Claude Code appends /v1/messages itself, so drop a trailing /v1 from the base URL.
+  ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL%/}"
+  export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL%/v1}"
 
-# Secrets go in by name (-e VAR) so their values never appear in the process list.
-export ANTHROPIC_AUTH_TOKEN="$RUNPOD_API_KEY"
-export ANTHROPIC_MODEL="$CLAUDE_MODEL"
-export ANTHROPIC_DEFAULT_OPUS_MODEL="$CLAUDE_MODEL"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="$CLAUDE_MODEL"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_MODEL"
-export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_MODEL"
-# The model rejects Claude Code's default effort ("high"); "unset" sends none, so the
-# server default applies. Set CLAUNTAINER_EFFORT to low/medium/xhigh to choose one.
-export CLAUDE_CODE_EFFORT_LEVEL="${CLAUNTAINER_EFFORT:-unset}"
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUNTAINER_CONTEXT_TOKENS:-512000}"
+  # Secrets go in by name (-e VAR) so their values never appear in the process list.
+  export ANTHROPIC_AUTH_TOKEN="$RUNPOD_API_KEY"
+  export ANTHROPIC_MODEL="$CLAUDE_MODEL"
+  export ANTHROPIC_DEFAULT_OPUS_MODEL="$CLAUDE_MODEL"
+  export ANTHROPIC_DEFAULT_SONNET_MODEL="$CLAUDE_MODEL"
+  export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_MODEL"
+  export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_MODEL"
+  # The model rejects Claude Code's default effort ("high"); "unset" sends none, so the
+  # server default applies. Set CLAUNTAINER_EFFORT to low/medium/xhigh to choose one.
+  export CLAUDE_CODE_EFFORT_LEVEL="${CLAUNTAINER_EFFORT:-unset}"
+  export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUNTAINER_CONTEXT_TOKENS:-512000}"
+  claude_env=(-e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN
+    -e ANTHROPIC_MODEL -e ANTHROPIC_DEFAULT_OPUS_MODEL
+    -e ANTHROPIC_DEFAULT_SONNET_MODEL -e ANTHROPIC_DEFAULT_HAIKU_MODEL
+    -e CLAUDE_CODE_SUBAGENT_MODEL -e CLAUDE_CODE_MAX_CONTEXT_TOKENS
+    -e CLAUDE_CODE_EFFORT_LEVEL)
+fi
 export CLAUNTAINER_FIREWALL="${CLAUNTAINER_FIREWALL:-0}"
 # GitHub: the agent uses `gh` authenticated with this token (5000 API calls/h
 # instead of 60 per IP; git over https uses it too). Prefer a dedicated
@@ -89,6 +109,15 @@ if [[ "$CLAUNTAINER_FIREWALL" == 1 ]]; then
         --cap-add KILL)  # KILL: tini (root) forwards signals to the uid-claude agent
 else
   priv=(--user "$(id -u):$(id -g)")
+fi
+
+# Experimental skills stay in skills/ but are hidden under an empty mount unless EXPERIMENTAL=1.
+export EXPERIMENTAL="${EXPERIMENTAL:-0}"
+experimental=()
+if [[ "$EXPERIMENTAL" != 1 ]]; then
+  for s in ephyra; do
+    experimental+=(--mount "type=tmpfs,destination=/home/claude/.claude/skills/$s,readonly")
+  done
 fi
 
 tty=()
@@ -110,25 +139,12 @@ exec docker run --rm -i "${tty[@]}" --init \
   -v clauntainer-home:/home/claude \
   -v "$CONFIG_DIR:/home/claude/.claude" \
   -v "$SELF_DIR/skills:/home/claude/.claude/skills" \
+  "${experimental[@]}" \
   -e CLAUNTAINER_SKILLS=/home/claude/.claude/skills \
-# Experimental skills stay in skills/ but are hidden under an empty mount unless EXPERIMENTAL=1.
-export EXPERIMENTAL="${EXPERIMENTAL:-0}"
-experimental=()
-if [[ "$EXPERIMENTAL" != 1 ]]; then
-  for s in ephyra; do
-    experimental+=(--mount "type=tmpfs,destination=/home/claude/.claude/skills/$s,readonly")
-  done
-fi
-
   -v "$SELF_DIR/config/CLAUDE.md:/home/claude/.claude/CLAUDE.md:ro" \
   -v "$PWD:$PWD" -w "$PWD" \
   -e TERM -e COLORTERM \
-  -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN \
-  -e ANTHROPIC_MODEL -e ANTHROPIC_DEFAULT_OPUS_MODEL \
-  -e ANTHROPIC_DEFAULT_SONNET_MODEL -e ANTHROPIC_DEFAULT_HAIKU_MODEL \
-  -e CLAUDE_CODE_SUBAGENT_MODEL -e CLAUDE_CODE_MAX_CONTEXT_TOKENS \
-  -e CLAUDE_CODE_EFFORT_LEVEL -e GH_TOKEN \
+  "${claude_env[@]}" -e GH_TOKEN \
   -e CLAUNTAINER_HARNESS -e CLAUNTAINER_FIREWALL -e CLAUNTAINER_ALLOW_DOMAINS -e CLAUNTAINER_ALLOW_GITHUB \
-  "$IMAGE" "$@"
-  "${experimental[@]}" \
   -e EXPERIMENTAL \
+  "$IMAGE" "$@"

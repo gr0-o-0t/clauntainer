@@ -33,44 +33,53 @@ if [[ "$(cat "$dir/.clauntainer-plugins" 2>/dev/null)" != "$VERSION" ]]; then
   else echo "clauntainer: plugin setup incomplete — see the log; retried next start" >&2; fi
 fi
 
-# claude-mem's recorder: use the same model through the endpoint's OpenAI-compatible
-# API with reasoning off (its default Claude route needs a claude.ai login, and
-# its Claude-SDK fallback sends effort "high", which this model rejects).
-# Rewritten every start so it follows .env changes.
-mkdir -p ~/.claude-mem
-( umask 077; printf 'OPENAI_COMPAT_API_KEY=%s\n' "$ANTHROPIC_AUTH_TOKEN" > ~/.claude-mem/.env )
-s=~/.claude-mem/settings.json
-[[ -s "$s" ]] || echo '{}' > "$s"
-jq --arg url "$ANTHROPIC_BASE_URL/v1" --arg model "$ANTHROPIC_MODEL" '. + {
-    CLAUDE_MEM_PROVIDER: "openai-compatible",
-    CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: $url,
-    CLAUDE_MEM_OPENAI_COMPAT_MODEL: $model,
-    CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: "none",
-    CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: ""}' "$s" > "$s.tmp" && mv "$s.tmp" "$s"
+if [[ "${CLAUNTAINER_HOST_AUTH:-0}" != 1 ]]; then
+  # claude-mem's recorder: use the same model through the endpoint's OpenAI-compatible
+  # API with reasoning off (its default Claude route needs a claude.ai login, and
+  # its Claude-SDK fallback sends effort "high", which this model rejects).
+  # Rewritten every start so it follows .env changes.
+  mkdir -p ~/.claude-mem
+  ( umask 077; printf 'OPENAI_COMPAT_API_KEY=%s\n' "$ANTHROPIC_AUTH_TOKEN" > ~/.claude-mem/.env )
+  s=~/.claude-mem/settings.json
+  [[ -s "$s" ]] || echo '{}' > "$s"
+  jq --arg url "$ANTHROPIC_BASE_URL/v1" --arg model "$ANTHROPIC_MODEL" '. + {
+      CLAUDE_MEM_PROVIDER: "openai-compatible",
+      CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: $url,
+      CLAUDE_MEM_OPENAI_COMPAT_MODEL: $model,
+      CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: "none",
+      CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: ""}' "$s" > "$s.tmp" && mv "$s.tmp" "$s"
 
-# opencode (1.x config format): its own config file (OPENCODE_CONFIG, merged over ~/.config/opencode/opencode.json,
-# which claude-mem's installer edits). Rewritten every start so it follows .env changes.
-# Allow-all permissions mirror --dangerously-skip-permissions: the container is the sandbox.
-oc=~/.config/opencode
-mkdir -p "$oc"
-jq -n --arg url "$ANTHROPIC_BASE_URL/v1" --arg model "$ANTHROPIC_MODEL" \
-      --argjson ctx "${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-512000}" '{
-    "$schema": "https://opencode.ai/config.json",
-    model: "clauntainer/\($model)",
-    small_model: "clauntainer/\($model)",
-    autoupdate: false,
-    share: "disabled",
-    lsp: true,
-    permission: {"*": "allow", websearch: "deny"},
-    provider: {clauntainer: {
-      name: "clauntainer endpoint",
-      npm: "@ai-sdk/anthropic",
-      # Bearer auth like Claude Code (the SDK default, x-api-key, is rejected)
-      options: {baseURL: $url, apiKey: "{env:ANTHROPIC_AUTH_TOKEN}",
-                headers: {Authorization: "Bearer {env:ANTHROPIC_AUTH_TOKEN}"}},
-      models: {($model): {name: $model, limit: {context: $ctx, output: 32000}}}}},
-    mcp: {"codebase-memory": {type: "local", command: ["codebase-memory-mcp"], enabled: true}}
-  }' > "$oc/clauntainer.json"
+  # opencode (1.x config format): its own config file (OPENCODE_CONFIG, merged over ~/.config/opencode/opencode.json,
+  # which claude-mem's installer edits). Rewritten every start so it follows .env changes.
+  # Allow-all permissions mirror --dangerously-skip-permissions: the container is the sandbox.
+  oc=~/.config/opencode
+  mkdir -p "$oc"
+  jq -n --arg url "$ANTHROPIC_BASE_URL/v1" --arg model "$ANTHROPIC_MODEL" \
+        --argjson ctx "${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-512000}" '{
+      "$schema": "https://opencode.ai/config.json",
+      model: "clauntainer/\($model)",
+      small_model: "clauntainer/\($model)",
+      autoupdate: false,
+      share: "disabled",
+      lsp: true,
+      permission: {"*": "allow", websearch: "deny"},
+      provider: {clauntainer: {
+        name: "clauntainer endpoint",
+        npm: "@ai-sdk/anthropic",
+        # Bearer auth like Claude Code (the SDK default, x-api-key, is rejected)
+        options: {baseURL: $url, apiKey: "{env:ANTHROPIC_AUTH_TOKEN}",
+                  headers: {Authorization: "Bearer {env:ANTHROPIC_AUTH_TOKEN}"}},
+        models: {($model): {name: $model, limit: {context: $ctx, output: 32000}}}}},
+      mcp: {"codebase-memory": {type: "local", command: ["codebase-memory-mcp"], enabled: true}}
+    }' > "$oc/clauntainer.json"
+else
+  # Host auth (--host-auth): no endpoint. claude-mem records with Claude on the
+  # login (the host's mounted credentials); opencode is not supported.
+  mkdir -p ~/.claude-mem
+  s=~/.claude-mem/settings.json
+  [[ -s "$s" ]] || echo '{}' > "$s"
+  jq '. + {CLAUDE_MEM_PROVIDER: "claude", CLAUDE_MEM_MODEL: "haiku"}' "$s" > "$s.tmp" && mv "$s.tmp" "$s"
+fi
 
 # claude-mem for opencode: plugin + MCP entry in ~/.config/opencode/opencode.json
 # (the MCP server itself runs from the Claude Code plugin installed above).
