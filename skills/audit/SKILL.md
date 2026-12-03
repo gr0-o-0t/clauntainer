@@ -20,6 +20,9 @@ PoC + evidence), after the novelty check.
    sink-reaching and byte-consuming functions with their entry paths; use the
    codebase-memory MCP tools (`trace_path`, `mode: data_flow`, `query_graph`) to
    follow input from an entry to a sink instead of grepping file by file.
+   Specialist targets (smart contracts, bridges, …): run
+   `~/.claude/skills/domains/scripts/tree.py`. If a root matches, the domains
+   skill's playbooks replace the build/fuzz steps that don't fit.
 3. `scripts/build.sh audits/<repo>` — sanitizer build; on failure, fix the build
    and re-run with `--cmd`. The working command is recorded in REPO.md — that
    line is the contract for fuzz/exploit.

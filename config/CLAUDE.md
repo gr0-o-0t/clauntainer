@@ -74,4 +74,7 @@ Rules here are enforcement-grade: when a rule and a convenience conflict, the ru
   functions directly, not only the public entry. With `EXPERIMENTAL=1` the ephyra
   skill (property-based testing) runs next to fuzz for logic bugs. Novelty check before calling
   anything NEW; calibrate on 2–3 known CVEs before trusting a clean result.
+- Specialist domains (web3 so far): after audit setup, the domains skill loads
+  playbooks from a tree one branch at a time (`domains/scripts/tree.py`).
+  Never read the whole tree. Coverage goes in REPO.md `## Domains`.
 - CTF: ctf skill, state in `challs/<name>/`.

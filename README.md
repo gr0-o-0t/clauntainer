@@ -109,6 +109,16 @@ What the agent does (skills `audit → fuzz → verify → exploit → report`):
    GitHub advisories, issues and commits, and mark it CONFIRMED / FP / DEAD.
 7. **Calibrate** against 2–3 known CVEs before it trusts a clean result.
 
+For specialist targets the agent loads playbooks from the `domains` skill, a
+tree of domain → sub-domain → bug-class checklists that it reads one branch at a
+time, so only the branches that apply reach its context. The first branch is
+`web3`: EVM (access control, reentrancy, upgradeability, oracles, math and
+accounting, signatures, token quirks, MEV, and DeFi types: lending, AMMs,
+vaults, staking, governance), Solana, Move, Cosmos, cross-chain bridges and
+off-chain keepers/signers. Browse it with
+`skills/domains/scripts/tree.py web3 --depth 3`. Add a node with a directory
+holding a `NODE.md`, then run `tree.py --check`.
+
 A local checkout works too: `clauntainer -p "audit the repo in ./mylib"`.
 For a narrower task, say so ("only fuzz the PNG decoder", "only run semgrep and
 deps"). Skills can also be called directly: `/audit`, `/fuzz`, `/report`.
