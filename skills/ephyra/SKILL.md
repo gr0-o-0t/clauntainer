@@ -1,9 +1,9 @@
 ---
 name: ephyra
-description: EXPERIMENTAL. Property-based testing with ephyra (Rust), the logic-bug companion to the fuzz skill. Run alongside or after a fuzz campaign when the target is Rust, or has an API, CLI or connection a small Rust crate can drive, and the bugs worth finding are wrong answers rather than crashes, e.g. "property-test this parser", "check round trips", "differential test against the reference", or when fuzzing plateaus with no crashes. Failures become LEADs in CANDIDATES.md.
+description: Property-based testing with ephyra (Rust), the logic-bug companion to the fuzz skill. Run alongside or after a fuzz campaign when the target is Rust, or has an API, CLI or connection a small Rust crate can drive, and the bugs worth finding are wrong answers rather than crashes, e.g. "property-test this parser", "check round trips", "differential test against the reference", or when fuzzing plateaus with no crashes. Failures become LEADs in CANDIDATES.md.
 ---
 
-# Ephyra — property-based testing (experimental)
+# Ephyra — property-based testing
 
 Fuzzing finds inputs that crash. [ephyra](https://github.com/datadog-labs/ephyra)
 finds inputs that give the **wrong answer**: you state a property, it writes a
@@ -64,7 +64,6 @@ else), and `debug-assertions = true`, `overflow-checks = true` in
 
 ## Rules
 
-- Experimental: say in the report which leads came from ephyra.
 - Never weaken a property or edit the target to get a pass.
 - Record each run in `fuzz/<surface>/meta.json` under `"ephyra"`:
   properties, cases run, failures, coverage.

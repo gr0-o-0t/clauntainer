@@ -15,7 +15,6 @@
 #   CLAUNTAINER_HARNESS=claude|opencode  default harness (default: claude)
 #   CLAUNTAINER_HOST_AUTH=1          always use the host's Claude login (= --host-auth)
 #   CLAUNTAINER_EFFORT, CLAUNTAINER_CONTEXT_TOKENS, CLAUNTAINER_CONFIG
-#   EXPERIMENTAL=1                   expose experimental skills (ephyra)
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -111,15 +110,6 @@ else
   priv=(--user "$(id -u):$(id -g)")
 fi
 
-# Experimental skills stay in skills/ but are hidden under an empty mount unless EXPERIMENTAL=1.
-export EXPERIMENTAL="${EXPERIMENTAL:-0}"
-experimental=()
-if [[ "$EXPERIMENTAL" != 1 ]]; then
-  for s in ephyra; do
-    experimental+=(--mount "type=tmpfs,destination=/home/claude/.claude/skills/$s,readonly")
-  done
-fi
-
 tty=()
 [[ -t 0 && -t 1 ]] && tty=(-t)
 # Containment is the sandbox, not per-command prompts.
@@ -139,12 +129,10 @@ exec docker run --rm -i "${tty[@]}" --init \
   -v clauntainer-home:/home/claude \
   -v "$CONFIG_DIR:/home/claude/.claude" \
   -v "$SELF_DIR/skills:/home/claude/.claude/skills" \
-  "${experimental[@]}" \
   -e CLAUNTAINER_SKILLS=/home/claude/.claude/skills \
   -v "$SELF_DIR/config/CLAUDE.md:/home/claude/.claude/CLAUDE.md:ro" \
   -v "$PWD:$PWD" -w "$PWD" \
   -e TERM -e COLORTERM \
   "${claude_env[@]}" -e GH_TOKEN \
   -e CLAUNTAINER_HARNESS -e CLAUNTAINER_FIREWALL -e CLAUNTAINER_ALLOW_DOMAINS -e CLAUNTAINER_ALLOW_GITHUB \
-  -e EXPERIMENTAL \
   "$IMAGE" "$@"
