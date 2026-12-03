@@ -1,0 +1,60 @@
+# Build the container image and push it to this Gitea instance's registry.
+#
+#   push to main   ->  :latest and :sha-<short>
+#   tag vX.Y.Z     ->  :X.Y.Z
+#   pull request   ->  build only
+#
+# Needs repository secret REGISTRY_TOKEN: a Gitea access token with write:package.
+name: image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        id: meta
+        run: |
+          host=${GITHUB_SERVER_URL#*://}
+          image=$(echo "$host/$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          tags=()
+          case $GITHUB_REF in
+            refs/heads/main) tags=("$image:latest" "$image:sha-${GITHUB_SHA::7}") ;;
+            refs/tags/v*)    tags=("$image:${GITHUB_REF_NAME#v}") ;;
+            *)               tags=("$image:ci") ;;
+          esac
+          echo "registry=$host" >> "$GITHUB_OUTPUT"
+          echo "tags=${tags[*]}" >> "$GITHUB_OUTPUT"
+          echo "Tags: ${tags[*]}"
+
+      - name: Build
+        run: |
+          args=()
+          for t in ${{ steps.meta.outputs.tags }}; do args+=(-t "$t"); done
+          docker build --pull \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            --label org.opencontainers.image.revision=$GITHUB_SHA \
+            "${args[@]}" .
+
+      - name: Push
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REGISTRY: ${{ steps.meta.outputs.registry }}
+        run: |
+          [ -n "$TOKEN" ] || { echo "secret REGISTRY_TOKEN is not set"; exit 1; }
+          printf '%s' "$TOKEN" | docker login "$REGISTRY" -u "${{ github.repository_owner }}" --password-stdin
+          for t in ${{ steps.meta.outputs.tags }}; do docker push "$t"; done
+          docker logout "$REGISTRY"

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Claude Code status line:
+#   model │ dir (branch) │ ctx % used/size │ tokens in/out │ output tok/s │ api time │ lines +/- │ cost │ firewall
+# tok/s = session output tokens / time spent waiting on the API (includes prompt processing,
+# so it reads a little below the server's pure decode rate).
+in=$(cat)
+dir=$(jq -r '.workspace.current_dir // empty' <<<"$in" 2>/dev/null); dir=${dir:-$PWD}
+branch=$(git -C "$dir" branch --show-current 2>/dev/null)
+fw=off; [[ "${CLAUNTAINER_FIREWALL:-0}" == 1 ]] && fw=on
+
+jq -r --arg dir "${dir##*/}${branch:+ ($branch)}" --arg fw "$fw" '
+  def h: if . >= 1e6 then "\(. / 1e5 | round / 10)M" elif . >= 1e3 then "\(. / 1e3 | round)k" else "\(round)" end;
+  def dur: (. / 1000 | floor) as $s
+    | if $s >= 3600 then "\($s / 3600 | floor)h\($s % 3600 / 60 | floor)m"
+      elif $s >= 60 then "\($s / 60 | floor)m\($s % 60)s" else "\($s)s" end;
+  def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";
+  (.context_window // {}) as $c
+  | ($c.current_usage // {}) as $u
+  | (($u.input_tokens // 0) + ($u.cache_creation_input_tokens // 0) + ($u.cache_read_input_tokens // 0)) as $used
+  | (.cost.total_api_duration_ms // 0) as $api
+  | ($c.total_output_tokens // 0) as $out
+  | [ (.model.display_name // "?"),
+      $dir,
+      (if $c.used_percentage != null then
+         "ctx \($c.used_percentage | floor)%" + (if $used > 0 and $c.context_window_size then " \($used | h)/\($c.context_window_size | h)" else "" end)
+       else empty end),
+      (if $c.total_input_tokens != null then "↑\($c.total_input_tokens | h) ↓\($out | h)" else empty end),
+      (if $api > 0 and $out > 0 then "\($out / ($api / 1000) | round) tok/s" else empty end),
+      (if $api > 0 then "api \($api | dur)" else empty end),
+      ((.cost.total_lines_added // 0) as $a | (.cost.total_lines_removed // 0) as $r
+        | if $a + $r > 0 then "+\($a) −\($r)" else empty end),
+      ((.cost.total_cost_usd // 0) | if . > 0 then money else empty end),
+      "fw \($fw)"
+    ] | join(" │ ")
+' <<<"$in" 2>/dev/null

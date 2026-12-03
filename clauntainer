@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Run a sandboxed coding agent in the current directory, like `claude`.
+#   clauntainer [agent args...]      e.g. clauntainer, clauntainer -c, clauntainer -p "hi"
+#   clauntainer --opencode [args...] opencode instead of Claude Code (= --harness opencode)
+#   clauntainer --rebuild [args...]  rebuild the image first
+#   clauntainer --shell              bash inside the sandbox instead of the agent
+#
+# Env (or .env next to this script):
+#   ANTHROPIC_BASE_URL, RUNPOD_API_KEY, CLAUDE_MODEL   model endpoint
+#   CLAUNTAINER_FIREWALL=1           default-deny egress (off by default)
+#   CLAUNTAINER_ALLOW_DOMAINS="a b"  extra allowed hosts when the firewall is on
+#   CLAUNTAINER_ALLOW_GITHUB=0       firewall on: also block GitHub (default: allowed)
+#   CLAUNTAINER_GH_TOKEN             GitHub token for `gh` (default: host `gh auth token`)
+#   CLAUNTAINER_HARNESS=claude|opencode  default harness (default: claude)
+#   CLAUNTAINER_EFFORT, CLAUNTAINER_CONTEXT_TOKENS, CLAUNTAINER_CONFIG
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+IMAGE=clauntainer:latest
+CONFIG_DIR="${CLAUNTAINER_CONFIG:-$HOME/.clauntainer}"
+
+case "$PWD" in
+  / | "$HOME") echo "clauntainer: refusing to mount $PWD into the sandbox; cd into a project first" >&2; exit 1 ;;
+esac
+
+if [[ -f "$SELF_DIR/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$SELF_DIR/.env"
+  set +a
+fi
+
+rebuild=0 shell=0
+harness="${CLAUNTAINER_HARNESS:-claude}"
+while :; do
+  case "${1:-}" in
+    --rebuild) rebuild=1 ;;
+    --shell) shell=1 ;;
+    --claude | --opencode) harness="${1#--}" ;;
+    --harness) harness="${2:-}"; shift ;;
+    --harness=*) harness="${1#*=}" ;;
+    *) break ;;
+  esac
+  shift
+done
+case "$harness" in
+  claude | opencode) export CLAUNTAINER_HARNESS="$harness" ;;
+  *) echo "clauntainer: unknown harness '$harness' (claude or opencode)" >&2; exit 1 ;;
+esac
+if (( rebuild )) || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$IMAGE" "$SELF_DIR" >&2
+fi
+
+mkdir -p "$CONFIG_DIR"
+
+for v in ANTHROPIC_BASE_URL RUNPOD_API_KEY CLAUDE_MODEL; do
+  [[ -n "${!v:-}" ]] || { echo "clauntainer: $v is not set — copy .env.example to $SELF_DIR/.env" >&2; exit 1; }
+done
+
+# Claude Code appends /v1/messages itself, so drop a trailing /v1 from the base URL.
+ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL%/}"
+export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL%/v1}"
+
+# Secrets go in by name (-e VAR) so their values never appear in the process list.
+export ANTHROPIC_AUTH_TOKEN="$RUNPOD_API_KEY"
+export ANTHROPIC_MODEL="$CLAUDE_MODEL"
+export ANTHROPIC_DEFAULT_OPUS_MODEL="$CLAUDE_MODEL"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="$CLAUDE_MODEL"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_MODEL"
+export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_MODEL"
+# The model rejects Claude Code's default effort ("high"); "unset" sends none, so the
+# server default applies. Set CLAUNTAINER_EFFORT to low/medium/xhigh to choose one.
+export CLAUDE_CODE_EFFORT_LEVEL="${CLAUNTAINER_EFFORT:-unset}"
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUNTAINER_CONTEXT_TOKENS:-512000}"
+export CLAUNTAINER_FIREWALL="${CLAUNTAINER_FIREWALL:-0}"
+# GitHub: the agent uses `gh` authenticated with this token (5000 API calls/h
+# instead of 60 per IP; git over https uses it too). Prefer a dedicated
+# fine-grained, read-only token in .env; falls back to the host's `gh` login.
+GH_TOKEN="${CLAUNTAINER_GH_TOKEN:-$(gh auth token 2>/dev/null || true)}"
+export GH_TOKEN
+
+# Firewall off: run as `claude` with no capabilities at all.
+# Firewall on: start as root with just enough to install it; the entrypoint then
+# drops to `claude` and clears every capability.
+if [[ "$CLAUNTAINER_FIREWALL" == 1 ]]; then
+  priv=(--user 0:0 --cap-add NET_ADMIN --cap-add NET_RAW
+        --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
+        --cap-add KILL)  # KILL: tini (root) forwards signals to the uid-claude agent
+else
+  priv=(--user "$(id -u):$(id -g)")
+fi
+
+tty=()
+[[ -t 0 && -t 1 ]] && tty=(-t)
+# Containment is the sandbox, not per-command prompts.
+# (opencode: allow-all permission rules in its generated config)
+if (( shell )); then
+  set -- --shell "$@"   # the entrypoint execs bash instead of the agent
+elif [[ "$harness" == claude ]]; then
+  set -- --dangerously-skip-permissions "$@"
+fi
+
+exec docker run --rm -i "${tty[@]}" --init \
+  --name "clauntainer-$$" --hostname clauntainer \
+  --cap-drop ALL "${priv[@]}" \
+  --security-opt no-new-privileges \
+  --pids-limit 4096 \
+  -v clauntainer-nix:/nix \
+  -v clauntainer-home:/home/claude \
+  -v "$CONFIG_DIR:/home/claude/.claude" \
+  -v "$SELF_DIR/skills:/home/claude/.claude/skills" \
+  -e CLAUNTAINER_SKILLS=/home/claude/.claude/skills \
+  -v "$SELF_DIR/config/CLAUDE.md:/home/claude/.claude/CLAUDE.md:ro" \
+  -v "$PWD:$PWD" -w "$PWD" \
+  -e TERM -e COLORTERM \
+  -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN \
+  -e ANTHROPIC_MODEL -e ANTHROPIC_DEFAULT_OPUS_MODEL \
+  -e ANTHROPIC_DEFAULT_SONNET_MODEL -e ANTHROPIC_DEFAULT_HAIKU_MODEL \
+  -e CLAUDE_CODE_SUBAGENT_MODEL -e CLAUDE_CODE_MAX_CONTEXT_TOKENS \
+  -e CLAUDE_CODE_EFFORT_LEVEL -e GH_TOKEN \
+  -e CLAUNTAINER_HARNESS -e CLAUNTAINER_FIREWALL -e CLAUNTAINER_ALLOW_DOMAINS -e CLAUNTAINER_ALLOW_GITHUB \
+  "$IMAGE" "$@"

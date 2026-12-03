@@ -1,0 +1,4 @@
+*
+!bin/
+!nix.conf
+!managed-settings.json

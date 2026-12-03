@@ -1,0 +1,24 @@
+{
+  "skipWebFetchPreflight": true,
+  "permissions": {
+    "deny": ["WebSearch"]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "clauntainer-statusline",
+    "padding": 0
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "resume|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/skills/checkpoint/scripts/checkpoint.py\" hint \"${CLAUDE_PROJECT_DIR:-.}\""
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# First-run setup, as `claude`, idempotent (re-runs when VERSION changes or a marker is gone):
+#   1. plugins: claude-mem + LSP plugins, and the codebase-memory MCP server
+#      (code graph: call/data-flow paths for audit + fuzz targeting) (foreground)
+#   2. opencode: the same model endpoint, MCP server, claude-mem and permissions
+#      (skills and CLAUDE.md it reads from ~/.claude itself)
+#   3. the LSP servers those plugins launch (large, background — claude starts
+#      right away; servers are available once the install finishes; an
+#      interrupted install retries on the next start)
+set -uo pipefail
+
+VERSION=2
+dir="$CLAUDE_CONFIG_DIR"
+log="$dir/clauntainer-init.log"
+LSP_PLUGINS=(pyright-lsp typescript-lsp gopls-lsp rust-analyzer-lsp clangd-lsp)
+LSP_SERVERS=(pyright-langserver typescript-language-server gopls rust-analyzer clangd)
+
+if [[ "$(cat "$dir/.clauntainer-plugins" 2>/dev/null)" != "$VERSION" ]]; then
+  echo "clauntainer: installing plugins (first run; log: ~/.clauntainer/clauntainer-init.log)" >&2
+  ok=1
+  {
+    claude plugin marketplace add anthropics/claude-plugins-official || true
+    claude plugin marketplace add thedotmack/claude-mem || true
+    for p in claude-mem@thedotmack "${LSP_PLUGINS[@]/%/@claude-plugins-official}"; do
+      claude plugin install --scope user "$p" || ok=0
+    done
+    # upstream's plugin launches it through npx; use the nix binary instead
+    need codebase-memory-mcp || ok=0
+    claude mcp get codebase-memory >/dev/null 2>&1 \
+      || claude mcp add --scope user codebase-memory -- codebase-memory-mcp || ok=0
+  } >>"$log" 2>&1
+  if ((ok)); then echo "$VERSION" > "$dir/.clauntainer-plugins"
+  else echo "clauntainer: plugin setup incomplete — see the log; retried next start" >&2; fi
+fi
+
+# claude-mem's recorder: use the same model through the endpoint's OpenAI-compatible
+# API with reasoning off (its default Claude route needs a claude.ai login, and
+# its Claude-SDK fallback sends effort "high", which this model rejects).
+# Rewritten every start so it follows .env changes.
+mkdir -p ~/.claude-mem
+( umask 077; printf 'OPENAI_COMPAT_API_KEY=%s\n' "$ANTHROPIC_AUTH_TOKEN" > ~/.claude-mem/.env )
+s=~/.claude-mem/settings.json
+[[ -s "$s" ]] || echo '{}' > "$s"
+jq --arg url "$ANTHROPIC_BASE_URL/v1" --arg model "$ANTHROPIC_MODEL" '. + {
+    CLAUDE_MEM_PROVIDER: "openai-compatible",
+    CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: $url,
+    CLAUDE_MEM_OPENAI_COMPAT_MODEL: $model,
+    CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: "none",
+    CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: ""}' "$s" > "$s.tmp" && mv "$s.tmp" "$s"
+
+# opencode (1.x config format): its own config file (OPENCODE_CONFIG, merged over ~/.config/opencode/opencode.json,
+# which claude-mem's installer edits). Rewritten every start so it follows .env changes.
+# Allow-all permissions mirror --dangerously-skip-permissions: the container is the sandbox.
+oc=~/.config/opencode
+mkdir -p "$oc"
+jq -n --arg url "$ANTHROPIC_BASE_URL/v1" --arg model "$ANTHROPIC_MODEL" \
+      --argjson ctx "${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-512000}" '{
+    "$schema": "https://opencode.ai/config.json",
+    model: "clauntainer/\($model)",
+    small_model: "clauntainer/\($model)",
+    autoupdate: false,
+    share: "disabled",
+    lsp: true,
+    permission: {"*": "allow", websearch: "deny"},
+    provider: {clauntainer: {
+      name: "clauntainer endpoint",
+      npm: "@ai-sdk/anthropic",
+      # Bearer auth like Claude Code (the SDK default, x-api-key, is rejected)
+      options: {baseURL: $url, apiKey: "{env:ANTHROPIC_AUTH_TOKEN}",
+                headers: {Authorization: "Bearer {env:ANTHROPIC_AUTH_TOKEN}"}},
+      models: {($model): {name: $model, limit: {context: $ctx, output: 32000}}}}},
+    mcp: {"codebase-memory": {type: "local", command: ["codebase-memory-mcp"], enabled: true}}
+  }' > "$oc/clauntainer.json"
+
+# claude-mem for opencode: plugin + MCP entry in ~/.config/opencode/opencode.json
+# (the MCP server itself runs from the Claude Code plugin installed above).
+if [[ -f "$dir/.clauntainer-plugins" && "$(cat "$dir/.clauntainer-opencode" 2>/dev/null)" != "$VERSION" ]]; then
+  # @latest: a bare name runs the claude-mem worker binary already on PATH
+  if bunx claude-mem@latest install --ide opencode </dev/null >>"$log" 2>&1; then echo "$VERSION" > "$dir/.clauntainer-opencode"
+  else echo "clauntainer: claude-mem setup for opencode failed — see the log; retried next start" >&2; fi
+fi
+
+if [[ "$(cat "$dir/.clauntainer-lsp" 2>/dev/null)" != "$VERSION" ]] \
+   && ! pgrep -f "clauntainer-init: lsp" >/dev/null; then
+  echo "clauntainer: installing LSP servers in the background (log: ~/.clauntainer/clauntainer-init.log)" >&2
+  nohup bash -c 'exec -a "clauntainer-init: lsp" bash -c "need $1 && echo $2 > $3"' _ \
+    "${LSP_SERVERS[*]}" "$VERSION" "$dir/.clauntainer-lsp" >>"$log" 2>&1 &
+fi
+exit 0

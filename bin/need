@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# need CMD... — make commands available, installing missing ones from nixpkgs into
+# the agent's own profile (no root; persisted in the /nix + /home volumes).
+#
+#   need nmap nuclei ffuf          install whatever is missing, print nothing if all present
+#   need --upgrade                 upgrade every tool in the profile to current nixpkgs
+#   need --list                    list installed packages
+#
+# A CMD maps to the nixpkgs attribute of the same name unless listed below;
+# pass CMD=ATTR to override (e.g. `need dig=dnsutils`). Search: `nix search nixpkgs <word>`.
+set -euo pipefail
+
+case "${1:-}" in
+  ""|-h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  --upgrade) exec nix profile upgrade --refresh --impure --all ;;
+  --list) exec nix profile list ;;
+esac
+
+declare -A ATTR=(
+  [tshark]=wireshark-cli [r2]=radare2 [hydra]=thc-hydra [dig]=dnsutils
+  [afl-fuzz]=aflplusplus [afl-cmin]=aflplusplus [afl-tmin]=aflplusplus
+  [clangd]=clang-tools [clang-tidy]=clang-tools [llvm-symbolizer]=llvm
+  [pyright-langserver]=pyright [make]=gnumake
+  [cc]=gcc [g++]=gcc [clang++]=clang [cargo]=rustup
+  [nc]=netcat-openbsd
+)
+
+attrs=()
+for arg in "$@"; do
+  cmd="${arg%%=*}"
+  [[ "$arg" == *=* ]] && attr="${arg#*=}" || attr="${ATTR[$cmd]:-$cmd}"
+  command -v "$cmd" >/dev/null 2>&1 && continue
+  [[ " ${attrs[*]} " == *" nixpkgs#$attr "* ]] || attrs+=("nixpkgs#$attr")
+done
+((${#attrs[@]})) || exit 0
+
+echo "need: installing ${attrs[*]#nixpkgs#} (nix, first time only)" >&2
+# unfree: codeql and a few security tools carry non-free licenses
+NIXPKGS_ALLOW_UNFREE=1 nix profile add --impure "${attrs[@]}" >&2
